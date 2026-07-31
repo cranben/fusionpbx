@@ -38,6 +38,9 @@
 //add multi-lingual support
 	$language = new text;
 	$text = $language->get();
+	$object = new token;
+	$exec_token = $object->create('/app/basic_operator_panel/exec.php');
+
 
 //set user status
 	if (isset($_REQUEST['status']) && $_REQUEST['status'] != '') {
@@ -413,6 +416,9 @@ unset($refresh_default);
 
 //used by call control and ajax refresh functions
 	function send_cmd(url) {
+		if (/^exec\.php\?/.test(url)) {
+			url += '&<?php echo rawurlencode($exec_token['name']).'='.rawurlencode($exec_token['hash']); ?>';
+		}
 		if (window.XMLHttpRequest) {// code for IE7+, Firefox, Chrome, Opera, Safari
 			xmlhttp=new XMLHttpRequest();
 		}

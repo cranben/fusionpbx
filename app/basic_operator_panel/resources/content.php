@@ -43,15 +43,10 @@ $operator_panel = new basic_operator_panel;
 $activity = $operator_panel->call_activity();
 if (is_array($activity)) {
 	foreach ($activity as $extension => $fields) {
-		if (!empty($fields['call_group']) && substr_count($fields['call_group'], ',')) {
-			$tmp = explode(',', $fields['call_group']);
-			if (is_array($tmp)) foreach ($tmp as $tmp_index => $tmp_value) {
-				if (trim($tmp_value) == '') { unset($tmp[$tmp_index]); }
-				else { $groups[] = $tmp_value; }
+		foreach (basic_operator_panel::call_group_tokens($fields['call_group'] ?? '') as $call_group) {
+			if ($operator_panel->can_view_all() || in_array($call_group, $operator_panel->allowed_call_groups(), true)) {
+				$groups[] = $call_group;
 			}
-		}
-		else if ($fields['call_group'] != '') {
-			$groups[] = $fields['call_group'];
 		}
 	}
 }
@@ -61,7 +56,7 @@ if (!empty($groups)) {
 }
 
 //get the valet info
-$valet_info = event_socket::api('valet_info park@'.$_SESSION['domain_name']);
+$valet_info = $operator_panel->can_view_all() ? event_socket::api('valet_info park@'.$_SESSION['domain_name']) : false;
 if ($valet_info !== false) {
 
 	//get an array of the valet call uuid and park numbers
@@ -117,6 +112,9 @@ echo "<table width='100%'>\n";
 echo "	<tr>\n";
 echo "		<td valign='top' align='left' width='50%' nowrap>\n";
 echo "			<b>".$text['title-operator_panel']."</b>\n";
+if (permission_exists('operator_panel_group_access')) {
+	echo "			".button::create(['type'=>'button','label'=>$text['button-call_group_access'] ?? 'Call Group Access','icon'=>'users','link'=>'call_group_access.php','style'=>'margin-left: 15px;'])."\n";
+}
 echo "		</td>\n";
 echo "		<td valign='top' align='center' nowrap>\n";
 
@@ -226,7 +224,7 @@ if (is_array($activity)) {
 		unset($block);
 
 		//filter by group, if defined
-		if ($_REQUEST['group'] != '' && substr_count($ext['call_group'] ?? '', $_REQUEST['group']) == 0 && !in_array($extension, $_SESSION['user']['extensions'])) { continue; }
+		if ($_REQUEST['group'] != '' && !in_array($_REQUEST['group'], basic_operator_panel::call_group_tokens($ext['call_group'] ?? ''), true) && !in_array($extension, $_SESSION['user']['extensions'])) { continue; }
 
 		//filter by extension or name, if defined
 		if (!empty($_REQUEST['filter'])) {
@@ -485,7 +483,7 @@ if (is_array($activity)) {
 				$block .= 			"<img src='resources/images/eavesdrop.png' style='width: 12px; height: 12px; border: none; margin: 4px 0px 0px 5px; cursor: pointer;' title='".$text['label-eavesdrop']."' onclick=\"eavesdrop_call('".escape($ext['destination'])."','".escape($call_identifier)."');\" ".$onhover_pause_refresh.">\n";
 			}
 			//hangup
-			if (permission_exists('operator_panel_hangup') || in_array($extension, $_SESSION['user']['extensions'])) {
+			if (permission_exists('operator_panel_hangup')) {
 				if (empty($ext['variable_bridge_uuid']) && $ext_state == 'ringing') {
 					$call_identifier_hangup_uuid = $ext['uuid'];
 				}
@@ -499,7 +497,7 @@ if (is_array($activity)) {
 			}
 			$block .=				"</span>\n";
 			//transfer
-			if (in_array($extension, $_SESSION['user']['extensions']) && $ext_state == 'active') {
+			if (permission_exists('operator_panel_manage') && in_array($extension, $_SESSION['user']['extensions']) && $ext_state == 'active') {
 				$block .= 			"<img id='destination_control_".escape($extension)."_transfer' class='destination_control' src='resources/images/keypad_transfer.png' style='width: 12px; height: 12px; border: none; margin: 4px 0px 0px 5px; cursor: pointer;' onclick=\"toggle_destination('".escape($extension)."', 'transfer');\" ".$onhover_pause_refresh.">\n";
 			}
 			$block .= "			</td></tr></table>\n";
@@ -508,7 +506,7 @@ if (is_array($activity)) {
 			}
 			$block .= "		</span>\n";
 			//transfer
-			if (in_array($extension, $_SESSION['user']['extensions']) && $ext_state == 'active') {
+			if (permission_exists('operator_panel_manage') && in_array($extension, $_SESSION['user']['extensions']) && $ext_state == 'active') {
 				$call_identifier_transfer = $ext['variable_bridge_uuid'];
 				$block .= "		<form id='frm_destination_".escape($extension)."_transfer' onsubmit=\"go_destination('".escape($extension)."', document.getElementById('destination_".escape($extension)."_transfer').value, 'transfer', '".escape($call_identifier_transfer)."'); return false;\">\n";
 				$block .= "			<input type='text' class='formfld' id='destination_".escape($extension)."_transfer' style='width: 100px; min-width: 100px; max-width: 100px; margin-top: 3px; text-align: center; display: none;' onblur=\"toggle_destination('".escape($extension)."', 'transfer');\">\n";
@@ -517,7 +515,7 @@ if (is_array($activity)) {
 		}
 		else {
 			//call
-			if (in_array($extension, $_SESSION['user']['extensions'])) {
+			if (permission_exists('operator_panel_originate') && in_array($extension, $_SESSION['user']['extensions'])) {
 				$block .= "		<img id='destination_control_".escape($extension)."_call' class='destination_control' src='resources/images/keypad_call.png' style='width: 12px; height: 12px; border: none; margin-top: 26px; margin-right: 1px; cursor: pointer;' align='right' onclick=\"toggle_destination('".escape($extension)."', 'call');\" ".$onhover_pause_refresh.">\n";
 				$block .= "		<form id='frm_destination_".escape($extension)."_call' onsubmit=\"go_destination('".escape($extension)."', document.getElementById('destination_".escape($extension)."_call').value, 'call'); return false;\">\n";
 				$block .= "			<input type='text' class='formfld' id='destination_".escape($extension)."_call' style='width: 100px; min-width: 100px; max-width: 100px; margin-top: 10px; text-align: center; display: none;' onblur=\"toggle_destination('".escape($extension)."', 'call');\">\n";

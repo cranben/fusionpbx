@@ -567,3 +567,14 @@ $text['button-all']['zh-cn'] = "全部";
 $text['button-all']['ja-jp'] = "全て";
 $text['button-all']['ko-kr'] = "모두";
 
+$text['title-call_group_access']['en-us'] = "Operator Panel Call Group Access";
+$text['title-call_group_access']['en-gb'] = "Operator Panel Call Group Access";
+$text['button-call_group_access']['en-us'] = "Call Group Access";
+$text['button-call_group_access']['en-gb'] = "Call Group Access";
+$text['label-allowed_call_groups']['en-us'] = "Allowed Call Groups";
+$text['label-allowed_call_groups']['en-gb'] = "Allowed Call Groups";
+$text['description-call_group_access']['en-us'] = "Select the extension Call Groups visible to members of this FusionPBX group.";
+$text['description-call_group_access']['en-gb'] = "Select the extension Call Groups visible to members of this FusionPBX group.";
+$text['message-no_call_groups']['en-us'] = "No Call Groups were found on enabled extensions in this domain.";
+$text['message-no_call_groups']['en-gb'] = "No Call Groups were found on enabled extensions in this domain.";
+

@@ -37,89 +37,139 @@
 		exit;
 	}
 
-//authorized referrer
-// 	if(stristr($_SERVER["HTTP_REFERER"], '/index.php') === false) {
-// 		if(stristr($_SERVER["HTTP_REFERER"], '/index_inc.php') === false) {
-// 			echo " access denied";
-// 			exit;
-// 		}
-// 	}
+//validate the request token
+	$token = new token;
+	if (!$token->validate('/app/basic_operator_panel/exec.php')) {
+		http_response_code(403);
+		echo 'access denied';
+		exit;
+	}
 
-//process the requests
-if (count($_GET) > 0) {
-	//set the variables
-		$switch_cmd = trim($_GET["cmd"] ?? '');
-		$action = trim($_GET["action"] ?? '');
-		$data = trim($_GET["data"] ?? '');
-		$direction = trim($_GET["direction"] ?? '');
+//allow only known commands with their specific permission
+	$switch_cmd = trim($_GET['cmd'] ?? '');
+	$permission_map = [
+		'originate' => 'operator_panel_originate',
+		'uuid_transfer' => 'operator_panel_manage',
+		'uuid_record' => 'operator_panel_record',
+		'uuid_eavesdrop' => 'operator_panel_eavesdrop',
+		'uuid_kill' => 'operator_panel_hangup',
+	];
+	if (empty($permission_map[$switch_cmd]) || !permission_exists($permission_map[$switch_cmd])) {
+		http_response_code(403);
+		echo 'access denied';
+		exit;
+	}
 
-	//setup the event socket connection
-		$esl = event_socket::create();
+//load the centralized extension and channel scope
+	$operator_panel = new basic_operator_panel;
+	$uuid_pattern = '/[^-A-Fa-f0-9]/';
+	$num_pattern = '/[^-A-Za-z0-9()*#]/';
 
-	//allow specific commands
-		if (!empty($switch_cmd)) {
-			$api_cmd = '';
-			$uuid_pattern = '/[^-A-Fa-f0-9]/';
-			$num_pattern = '/[^-A-Za-z0-9()*#]/';
-
-			if ($switch_cmd == 'originate') {
-				$source = preg_replace($num_pattern,'',$_GET['source']);
-				$destination = preg_replace($num_pattern,'',$_GET['destination']);
-				$api_cmd = 'bgapi originate {sip_auto_answer=true,origination_caller_id_number=' . $source . ',sip_h_Call-Info=_undef_}user/' . $source . '@' . $_SESSION['domain_name'] . ' ' . $destination . ' XML ' . trim($_SESSION['user_context']);
+	$user_extensions = [];
+	if (!empty($_SESSION['user']['extensions']) && is_array($_SESSION['user']['extensions'])) {
+		foreach ($_SESSION['user']['extensions'] as $extension) {
+			if (is_array($extension)) {
+				$extension = $extension['destination'] ?? $extension['extension'] ?? '';
 			}
-			else if ($switch_cmd == 'uuid_record') {
-				$uuid = preg_replace($uuid_pattern,'',$_GET['uuid']);
-				$api_cmd = 'uuid_record ' . $uuid . ' start ' . $settings->get('switch', 'recordings') . '/' . $_SESSION['domain_name'] . '/archive/' . date('Y/M/d') . '/' . $uuid . '.wav';
+			$extension = trim((string) $extension);
+			if ($extension !== '') {
+				$user_extensions[$extension] = true;
 			}
-			else if ($switch_cmd == 'uuid_transfer') {
-				$uuid = preg_replace($uuid_pattern,'',$_GET['uuid']);
-				$destination = preg_replace($num_pattern,'',$_GET['destination']);
-				$api_cmd = 'uuid_transfer ' . $uuid . ' ' . $destination . ' XML ' . trim($_SESSION['user_context']);
-			}
-			else if ($switch_cmd == 'uuid_eavesdrop') {
-				$chan_uuid = preg_replace($uuid_pattern,'',$_GET['chan_uuid']);
-				$ext = preg_replace($num_pattern,'',$_GET['ext']);
-				$destination = preg_replace($num_pattern,'',$_GET['destination']);
-
-				$language = new text;
-				$text = $language->get();
-
-				$api_cmd = 'bgapi originate {origination_caller_id_name=' . $text['label-eavesdrop'] . ',origination_caller_id_number=' . $ext . '}user/' . $destination . '@' . $_SESSION['domain_name'] . ' &eavesdrop(' . $chan_uuid . ')';
-			}
-			else if ($switch_cmd == 'uuid_kill') {
-				$call_id = preg_replace($uuid_pattern,'',$_GET['call_id']);
-				$api_cmd = 'uuid_kill ' . $call_id;
-			}
-			else {
-				echo 'access denied';
-				return;
-			}
-
-			//run the command
-			$switch_result = event_socket::api($api_cmd);
-
-			/*
-			//record stop
-			if ($action == "record") {
-				if (trim($_GET["action2"]) == "stop") {
-					$x=0;
-					while (true) {
-						if ($x > 0) {
-							$dest_file = $settings->get('switch', 'recordings')."/archive/".date("Y")."/".date("M")."/".date("d")."/".$_GET["uuid"]."_".$x.".wav";
-						}
-						else {
-							$dest_file = $settings->get('switch', 'recordings')."/archive/".date("Y")."/".date("M")."/".date("d")."/".$_GET["uuid"].".wav";
-						}
-						if (!file_exists($dest_file)) {
-							rename($settings->get('switch', 'recordings')."/archive/".date("Y")."/".date("M")."/".date("d")."/".$_GET["uuid"].".wav", $dest_file);
-							break;
-						}
-						$x++;
-					}
-				}
-			}
-			*/
 		}
-}
+	}
+	if (!empty($_SESSION['user']['extension']) && is_array($_SESSION['user']['extension'])) {
+		foreach ($_SESSION['user']['extension'] as $extension) {
+			if (is_array($extension)) {
+				$extension = $extension['destination'] ?? $extension['extension'] ?? '';
+			}
+			$extension = trim((string) $extension);
+			if ($extension !== '') {
+				$user_extensions[$extension] = true;
+			}
+		}
+	}
+
+//build an authorized FreeSWITCH command
+	$api_cmd = '';
+	switch ($switch_cmd) {
+		case 'originate':
+			$source = preg_replace($num_pattern, '', $_GET['source'] ?? '');
+			$destination = preg_replace($num_pattern, '', $_GET['destination'] ?? '');
+			if (
+				$source === '' ||
+				$destination === '' ||
+				empty($user_extensions[$source]) ||
+				!$operator_panel->is_authorized_extension($source) ||
+				!$operator_panel->is_authorized_extension($destination)
+			) {
+				http_response_code(403);
+				echo 'access denied';
+				exit;
+			}
+			$api_cmd = 'bgapi originate {sip_auto_answer=true,origination_caller_id_number='.$source.',sip_h_Call-Info=_undef_}user/'.$source.'@'.$_SESSION['domain_name'].' '.$destination.' XML '.trim($_SESSION['user_context']);
+			break;
+
+		case 'uuid_record':
+			$uuid = preg_replace($uuid_pattern, '', $_GET['uuid'] ?? '');
+			if (!is_uuid($uuid) || $operator_panel->authorized_channel_extension($uuid) === '') {
+				http_response_code(403);
+				echo 'access denied';
+				exit;
+			}
+			$api_cmd = 'uuid_record '.$uuid.' start '.$settings->get('switch', 'recordings').'/'.$_SESSION['domain_name'].'/archive/'.date('Y/M/d').'/'.$uuid.'.wav';
+			break;
+
+		case 'uuid_transfer':
+			$uuid = preg_replace($uuid_pattern, '', $_GET['uuid'] ?? '');
+			$destination = preg_replace($num_pattern, '', $_GET['destination'] ?? '');
+			if (
+				!is_uuid($uuid) ||
+				$destination === '' ||
+				$operator_panel->authorized_channel_extension($uuid) === '' ||
+				!$operator_panel->is_authorized_extension($destination)
+			) {
+				http_response_code(403);
+				echo 'access denied';
+				exit;
+			}
+			$api_cmd = 'uuid_transfer '.$uuid.' '.$destination.' XML '.trim($_SESSION['user_context']);
+			break;
+
+		case 'uuid_eavesdrop':
+			$chan_uuid = preg_replace($uuid_pattern, '', $_GET['chan_uuid'] ?? '');
+			$ext = preg_replace($num_pattern, '', $_GET['ext'] ?? '');
+			$destination = preg_replace($num_pattern, '', $_GET['destination'] ?? '');
+			if (
+				!is_uuid($chan_uuid) ||
+				$operator_panel->authorized_channel_extension($chan_uuid) === '' ||
+				!$operator_panel->is_authorized_extension($ext) ||
+				!$operator_panel->is_authorized_extension($destination) ||
+				empty($user_extensions[$destination])
+			) {
+				http_response_code(403);
+				echo 'access denied';
+				exit;
+			}
+			$language = new text;
+			$text = $language->get();
+			$api_cmd = 'bgapi originate {origination_caller_id_name='.$text['label-eavesdrop'].',origination_caller_id_number='.$ext.'}user/'.$destination.'@'.$_SESSION['domain_name'].' &eavesdrop('.$chan_uuid.')';
+			break;
+
+		case 'uuid_kill':
+			$call_id = preg_replace($uuid_pattern, '', $_GET['call_id'] ?? '');
+			if (!is_uuid($call_id) || $operator_panel->authorized_channel_extension($call_id) === '') {
+				http_response_code(403);
+				echo 'access denied';
+				exit;
+			}
+			$api_cmd = 'uuid_kill '.$call_id;
+			break;
+	}
+
+//run the authorized command
+	if ($api_cmd !== '') {
+		event_socket::api($api_cmd);
+	}
+
 
 ?>

@@ -66,6 +66,13 @@
 		private $domain_name;
 
 		/**
+		 * Cached authorization data for the current request.
+		 */
+		private $view_all;
+		private $allowed_call_groups;
+		private $authorized_extensions;
+
+		/**
 		 * Initializes the object with domain and user UUIDs, domain name, and database objects.
 		 *
 		 * @param array $setting_array An optional array containing settings for this object. Defaults to an empty array.
@@ -82,6 +89,223 @@
 			$config = $setting_array['config'] ?? config::load();
 			$this->database = $setting_array['database'] ?? database::new(['config' => $config]);
 			$this->settings = $setting_array['settings'] ?? new settings(['database' => $this->database, 'domain_uuid' => $this->domain_uuid, 'user_uuid' => $this->user_uuid]);
+		}
+
+		/**
+		 * Determine whether the current user can view every extension in the domain.
+		 */
+		public function can_view_all() {
+			if (!isset($this->view_all)) {
+				$this->view_all = permission_exists('operator_panel_view_all');
+			}
+			return $this->view_all;
+		}
+
+		/**
+		 * Split the extension Call Group field into trimmed, exact tokens.
+		 */
+		public static function call_group_tokens($call_group) {
+			$tokens = [];
+			foreach (preg_split('/[;,]/', (string) $call_group) as $token) {
+				$token = trim($token);
+				if ($token !== '') {
+					$tokens[$token] = $token;
+				}
+			}
+			return array_values($tokens);
+		}
+
+		/**
+		 * Return the union of Call Groups assigned to the current user's groups.
+		 */
+		public function allowed_call_groups() {
+			if (isset($this->allowed_call_groups)) {
+				return array_values($this->allowed_call_groups);
+			}
+
+			$this->allowed_call_groups = [];
+			if ($this->can_view_all() || !is_uuid($this->domain_uuid) || !is_uuid($this->user_uuid)) {
+				return $this->allowed_call_groups;
+			}
+
+			$sql = "select distinct m.call_group ";
+			$sql .= "from v_basic_operator_panel_group_call_groups as m ";
+			$sql .= "inner join v_user_groups as ug on ( ";
+			$sql .= "ug.group_uuid = m.group_uuid and ug.domain_uuid = m.domain_uuid ";
+			$sql .= ") ";
+			$sql .= "where m.domain_uuid = :domain_uuid ";
+			$sql .= "and ug.user_uuid = :user_uuid ";
+			$sql .= "order by m.call_group asc ";
+			$parameters['domain_uuid'] = $this->domain_uuid;
+			$parameters['user_uuid'] = $this->user_uuid;
+			$rows = $this->database->select($sql, $parameters, 'all');
+			unset($sql, $parameters);
+
+			if (is_array($rows)) {
+				foreach ($rows as $row) {
+					$call_group = trim((string) ($row['call_group'] ?? ''));
+					if ($call_group !== '') {
+						$this->allowed_call_groups[$call_group] = $call_group;
+					}
+				}
+			}
+			return array_values($this->allowed_call_groups);
+		}
+
+		/**
+		 * Determine whether at least one exact Call Group token is authorized.
+		 */
+		public function call_group_is_authorized($call_group) {
+			if ($this->can_view_all()) {
+				return true;
+			}
+
+			$allowed = array_flip($this->allowed_call_groups());
+			foreach (self::call_group_tokens($call_group) as $token) {
+				if (isset($allowed[$token])) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/**
+		 * Filter extension rows using the current user's Operator Panel scope.
+		 */
+		public function filter_authorized_extensions($extensions) {
+			if (!is_array($extensions) || $this->can_view_all()) {
+				return is_array($extensions) ? $extensions : [];
+			}
+
+			foreach ($extensions as $index => $extension) {
+				if (!$this->call_group_is_authorized($extension['call_group'] ?? '')) {
+					unset($extensions[$index]);
+				}
+			}
+			return array_values($extensions);
+		}
+
+		/**
+		 * Return enabled extensions authorized in the selected domain.
+		 */
+		public function authorized_extensions() {
+			if (isset($this->authorized_extensions)) {
+				return $this->authorized_extensions;
+			}
+
+			$sql = "select extension_uuid, extension, number_alias, call_group ";
+			$sql .= "from v_extensions ";
+			$sql .= "where domain_uuid = :domain_uuid ";
+			$sql .= "and enabled = 'true' ";
+			$sql .= "order by extension asc ";
+			$parameters['domain_uuid'] = $this->domain_uuid;
+			$rows = $this->database->select($sql, $parameters, 'all');
+			unset($sql, $parameters);
+
+			$this->authorized_extensions = [];
+			foreach ($this->filter_authorized_extensions($rows) as $row) {
+				$this->authorized_extensions[(string) $row['extension']] = $row;
+				if (!empty($row['number_alias'])) {
+					$this->authorized_extensions[(string) $row['number_alias']] = $row;
+				}
+			}
+			return $this->authorized_extensions;
+		}
+
+		/**
+		 * Determine whether a number is an authorized enabled extension or alias.
+		 */
+		public function is_authorized_extension($extension) {
+			$extensions = $this->authorized_extensions();
+			return isset($extensions[(string) $extension]);
+		}
+
+		/**
+		 * Resolve an authorized extension participating in a channel or peer leg.
+		 */
+		public function authorized_channel_extension($uuid) {
+			if (!is_uuid($uuid)) {
+				return '';
+			}
+
+			$extension = $this->authorized_channel_leg_extension($uuid);
+			if ($extension !== '') {
+				return $extension;
+			}
+
+			foreach (['other_leg_unique_id', 'bridge_uuid', 'signal_bond'] as $variable) {
+				$peer_uuid = $this->switch_value(event_socket::api("uuid_getvar ".$uuid." ".$variable));
+				if (is_uuid($peer_uuid) && $peer_uuid !== $uuid) {
+					$extension = $this->authorized_channel_leg_extension($peer_uuid);
+					if ($extension !== '') {
+						return $extension;
+					}
+				}
+			}
+			return '';
+		}
+
+		/**
+		 * Validate a single channel leg against both domain and extension scope.
+		 */
+		private function authorized_channel_leg_extension($uuid) {
+			$domain_verified = false;
+			$candidates = [];
+
+			foreach (['channel_presence_id', 'presence_id'] as $variable) {
+				$presence = $this->switch_value(event_socket::api("uuid_getvar ".$uuid." ".$variable));
+				if ($presence !== '') {
+					$parts = explode('@', $presence, 2);
+					if (!empty($parts[0])) {
+						$candidates[] = $parts[0];
+					}
+					if (!empty($parts[1]) && $parts[1] === $this->domain_name) {
+						$domain_verified = true;
+					}
+				}
+			}
+
+			$channel_domain_uuid = $this->switch_value(event_socket::api("uuid_getvar ".$uuid." domain_uuid"));
+			$channel_domain_name = $this->switch_value(event_socket::api("uuid_getvar ".$uuid." domain_name"));
+			if ($channel_domain_uuid === $this->domain_uuid || $channel_domain_name === $this->domain_name) {
+				$domain_verified = true;
+			}
+			if (!$domain_verified) {
+				return '';
+			}
+
+			foreach ([
+				'user_name',
+				'sip_from_user',
+				'caller_caller_id_number',
+				'caller_id_number',
+				'caller_destination_number',
+				'destination_number',
+			] as $variable) {
+				$value = $this->switch_value(event_socket::api("uuid_getvar ".$uuid." ".$variable));
+				if ($value !== '') {
+					$candidates[] = $value;
+				}
+			}
+
+			$extensions = $this->authorized_extensions();
+			foreach (array_unique($candidates) as $candidate) {
+				if (isset($extensions[$candidate])) {
+					return (string) $extensions[$candidate]['extension'];
+				}
+			}
+			return '';
+		}
+
+		/**
+		 * Normalize FreeSWITCH uuid_getvar output.
+		 */
+		private function switch_value($value) {
+			$value = trim((string) $value);
+			if ($value === '' || $value === '_undef_' || stripos($value, '-ERR') === 0) {
+				return '';
+			}
+			return $value;
 		}
 
 		/**
@@ -116,6 +340,7 @@
 				$sql .= "e.extension asc ";
 				$parameters['domain_uuid'] = $this->domain_uuid;
 				$extensions = $this->database->select($sql, $parameters);
+				$extensions = $this->filter_authorized_extensions($extensions);
 
 			//store extension status by user uuid
 				if (isset($extensions)) {
@@ -137,6 +362,7 @@
 				}
 
 			//build the response
+				$array = [];
 				$x = 0;
 				if (isset($extensions)) {
 					foreach ($extensions as $row) {

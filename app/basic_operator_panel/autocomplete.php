@@ -29,7 +29,7 @@
 	require_once "resources/check_auth.php";
 
 //check permissions
-	if (!permission_exists('contact_view')) {
+	if (!permission_exists('operator_panel_view') || !permission_exists('contact_view')) {
 		exit;
 	}
 
@@ -58,9 +58,13 @@
 	//add user's uuid to group uuid list to include private (non-shared) contacts
 	$user_group_uuids[] = $_SESSION["user_uuid"];
 
+
+//load the centralized Operator Panel scope
+	$operator_panel = new basic_operator_panel;
 //get extensions list
 	$sql = "select \n";
 	$sql .= "e.extension, \n";
+	$sql .= "e.call_group, \n";
 	$sql .= "e.effective_caller_id_name, \n";
 	$sql .= "concat(e.directory_first_name, ' ', e.directory_last_name) as directory_full_name \n";
 	$sql .= "from \n";
@@ -88,6 +92,7 @@
 	$parameters['term'] = '%'.$term.'%';
 	$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
 	$result = $database->select($sql, $parameters, 'all');
+	$result = $operator_panel->filter_authorized_extensions($result);
 	unset ($parameters, $sql);
 
 	if (is_array($result)) {
