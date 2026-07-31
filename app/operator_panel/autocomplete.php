@@ -36,6 +36,17 @@
 // Global variables
 	global $database;
 
+// Resolve extension visibility from authenticated session identity only.
+	$visibility_permissions = [];
+	if (permission_exists('operator_panel_view_all')) {
+		$visibility_permissions['operator_panel_view_all'] = true;
+	}
+	$visibility = new operator_panel_visibility(
+		(string) ($_SESSION['domain_uuid'] ?? ''),
+		(string) ($_SESSION['user_uuid'] ?? ''),
+		$visibility_permissions
+	);
+
 // Search term
 	$term = $_GET['term'] ?? '';
 
@@ -61,6 +72,7 @@
 
 // Get extensions list
 	$sql = "select \n";
+	$sql .= "e.extension_uuid, \n";
 	$sql .= "e.extension, \n";
 	$sql .= "e.effective_caller_id_name, \n";
 	$sql .= "concat(e.directory_first_name, ' ', e.directory_last_name) as directory_full_name \n";
@@ -99,6 +111,9 @@
 			if ($dir_name !== '') { $values[] = $dir_name; }
 			if ($cid_name !== '') { $values[] = $cid_name; }
 
+			if (!$visibility->allows_extension_uuid((string) ($row['extension_uuid'] ?? ''))) {
+				continue;
+			}
 			$label = implode(', ', $values)." @ ".$row['extension'];
 			$suggestions[] = [ "label" => $label, "value" => $row['extension'] ];
 		}

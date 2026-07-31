@@ -44,7 +44,12 @@
 
 // Create token and register with the active operator panel service
 	$token = (new token())->create($_SERVER['PHP_SELF']);
+	$session_permissions = $_SESSION['user']['permissions'] ?? [];
+	// Authenticated identity metadata is carried only in this server-generated token.
+	$_SESSION['user']['permissions']['_user_uuid'] = $_SESSION['user_uuid'] ?? '';
 	subscriber::save_token($token, ['active.operator.panel']);
+	$_SESSION['user']['permissions'] = $session_permissions;
+	unset($session_permissions);
 
 // Get the status for the current user
 	$sql = 'select user_status from v_users where user_uuid = :user_uuid';
@@ -54,6 +59,8 @@
 // Gather user permissions for the JS side
 	$perm = [
 		'operator_panel_view'        => permission_exists('operator_panel_view'),
+		'operator_panel_view_all'    => permission_exists('operator_panel_view_all'),
+		'operator_panel_group_access' => permission_exists('operator_panel_group_access'),
 		'operator_panel_manage'      => permission_exists('operator_panel_manage'),
 		'operator_panel_hangup'      => permission_exists('operator_panel_hangup'),
 		'operator_panel_eavesdrop'   => permission_exists('operator_panel_eavesdrop'),
@@ -262,6 +269,10 @@
 			'Logged Out'           => '#6c757d',
 		];
 		echo "	<div class='actions' style='display:flex; align-items:center; gap:0;'>\n";
+		if ($perm['operator_panel_group_access']) {
+			echo "\t\t<a class='btn btn-default' href='call_group_access.php' style='margin-right:12px;'>"
+				. escape($text['button-operator_panel_group_access'] ?? 'Call Group Access') . "</a>\n";
+		}
 		echo "		<div id='user_status_buttons' style='display:inline-flex; gap:4px; margin-right:12px;'>\n";
 		foreach ($user_statuses as $s) {
 			$color = $status_btn_colors[$s] ?? '#6c757d';

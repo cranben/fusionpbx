@@ -90,6 +90,8 @@ class operator_panel_service extends base_websocket_system_service implements we
 		'event_name',
 		'unique_id',
 		'caller_context',
+		'variable_domain_uuid',
+		'variable_domain_name',
 		'channel_presence_id',
 		'answer_state',
 		'channel_call_state',
@@ -251,13 +253,76 @@ class operator_panel_service extends base_websocket_system_service implements we
 	 */
 	public static function create_filter_chain_for(subscriber $subscriber): ?filter {
 		if ($subscriber->has_permission('operator_panel_view')) {
+			$user = $subscriber->get_user_array();
+			$permissions = $subscriber->get_permissions();
+			$user_uuid = (string) ($user['user_uuid'] ?? ($permissions['_user_uuid'] ?? ''));
+			$visibility = new operator_panel_visibility(
+				$subscriber->get_domain_uuid(),
+				$user_uuid,
+				$permissions
+			);
 			// Accept both the domain-name context (used by sofia/SIP calls) and
 			// 'default' (used by feature codes and outbound routes on most installs).
 			return filter_chain::and_link([
 				new caller_context_filter([$subscriber->get_domain_name(), 'default']),
+				new operator_panel_extension_filter(
+					$subscriber->get_domain_uuid(),
+					$subscriber->get_domain_name(),
+					$visibility->allowed_extension_numbers()
+				),
 			]);
 		}
 		return null;
+	}
+
+	/**
+	 * Resolve visibility using identity attached by the authenticated WebSocket broker.
+	 */
+	private function visibility_for_message(websocket_message $message): operator_panel_visibility {
+		$permissions = $message->get_permissions();
+		return new operator_panel_visibility(
+			(string) $message->domain_uuid(),
+			(string) ($permissions['_user_uuid'] ?? ''),
+			$permissions
+		);
+	}
+
+	/**
+	 * Read and normalize a channel variable without trusting browser input.
+	 */
+	private function channel_getvar(string $uuid, string $variable): string {
+		if (!is_uuid($uuid) || !preg_match('/^[a-z0-9_]+$/i', $variable)) {
+			return '';
+		}
+		return $this->normalize_uuid_getvar(event_socket::api("uuid_getvar $uuid $variable"));
+	}
+
+	/**
+	 * Add an internal, domain-bound scope marker consumed by subscriber filters.
+	 */
+	private static function scoped_event_payload(array $event): array {
+		$domain_uuid = trim((string) ($event['variable_domain_uuid'] ?? ($event['domain_uuid'] ?? '')));
+		$domain_name = trim((string) ($event['variable_domain_name'] ?? ($event['domain_name'] ?? '')));
+		if ($domain_name === '') {
+			$presence = trim((string) ($event['channel_presence_id'] ?? ''));
+			if (strpos($presence, '@') !== false) {
+				$domain_name = trim((string) explode('@', $presence, 2)[1]);
+			}
+		}
+		if ($domain_name === '') {
+			$context = trim((string) ($event['caller_context'] ?? ''));
+			if ($context !== '' && $context !== 'default') {
+				$domain_name = $context;
+			}
+		}
+
+		return [
+			'_operator_panel_scope_extensions' => [
+				'domain_uuid' => $domain_uuid,
+				'domain_name' => $domain_name,
+				'extensions' => operator_panel_visibility::extract_event_extension_candidates($event),
+			],
+		] + $event;
 	}
 
 	/** @override */
@@ -513,9 +578,8 @@ class operator_panel_service extends base_websocket_system_service implements we
 		$t0 = microtime(true);
 		$this->debug('extensions_active trace [step1] begin');
 
-		// Validate input and permissions
-		$payload     = $message->payload();
-		$domain_name = $payload['domain_name'] ?? '';
+		$visibility = $this->visibility_for_message($message);
+		$domain_name = $visibility->domain_name();
 
 		$extensions = [];
 
@@ -543,6 +607,11 @@ class operator_panel_service extends base_websocket_system_service implements we
 				$this->warning("Database query for extensions failed: " . $database_error . ' LINE: ' . __LINE__);
 				return;
 			}
+			$extensions = array_values(array_filter($extensions, function ($extension) use ($visibility) {
+				return $visibility->allows_extension_uuid(
+					(string) ($extension['extension_uuid'] ?? '')
+				);
+			}));
 			$this->debug('extensions_active trace [step2] extensions query done: rows=' . count($extensions)
 				. ' elapsed_ms=' . round((microtime(true) - $t_db0) * 1000, 1));
 		} catch (\Exception $e) {
@@ -587,7 +656,7 @@ class operator_panel_service extends base_websocket_system_service implements we
 			// Some extensions may not have a user mapping; skip those rather than dropping the entire list
 			foreach ($rows as $row) {
 				$ext_num = $row['extension'] ?? '';
-				if ($ext_num === '') continue;
+				if ($ext_num === '' || !$visibility->allows_extension_number((string) $ext_num)) continue;
 				$user_status_map[$ext_num] = [
 					'user_uuid'     => $row['user_uuid'] ?? null,
 					'user_status'   => $row['user_status'] ?? '',
@@ -625,7 +694,7 @@ class operator_panel_service extends base_websocket_system_service implements we
 							$reg_domain = preg_replace('/:\d+$/', '', trim((string) $parsed_domain));
 						}
 					}
-					if ($ext_num !== '' && $reg_domain === $normalized_domain_name) {
+					if ($ext_num !== '' && $reg_domain === $normalized_domain_name && $visibility->allows_extension_number($ext_num)) {
 						$registered_map[$ext_num] = ($registered_map[$ext_num] ?? 0) + 1;
 					}
 				}
@@ -681,8 +750,7 @@ class operator_panel_service extends base_websocket_system_service implements we
 	protected function request_calls_active(websocket_message $message): void {
 		$this->debug('calls_active snapshot requested');
 
-		$payload  = $message->payload();
-		$domain   = $payload['domain_name'] ?? '';
+		$visibility = $this->visibility_for_message($message);
 
 		$json_str = trim(event_socket::api('show channels as json'));
 		$channels_raw = json_decode($json_str, true);
@@ -736,27 +804,13 @@ class operator_panel_service extends base_websocket_system_service implements we
 			$channels[] = $mapped;
 		}
 
-		// Filter to requesting subscriber's domain when provided.
-		// Accept both the FQDN context (sofia/SIP calls) and 'default'
-		// (feature codes, outbound routes) so all calls are visible.
-		if (!empty($domain) && !empty($channels)) {
-			$channels = array_filter($channels, function ($ch) use ($domain) {
-				$context  = $ch['caller_context'] ?? '';
-				$presence = $ch['channel_presence_id'] ?? '';
-
-				// Some channel snapshots omit context; do not drop those rows.
-				if ($context === '') {
-					return true;
-				}
-
-				if ($context === $domain || $context === 'default') {
-					return true;
-				}
-
-				return strpos((string) $presence, '@' . $domain) !== false;
+		// Fail closed unless the live channel resolves to an allowed extension and domain.
+		$channels = array_values(array_filter($channels, function ($channel) use ($visibility) {
+			$uuid = (string) ($channel['unique_id'] ?? '');
+			return $visibility->allows_channel_uuid($uuid, function ($id, $variable) {
+				return $this->channel_getvar($id, $variable);
 			});
-			$channels = array_values($channels);
-		}
+		}));
 
 		$response = new websocket_message();
 		$response
@@ -785,8 +839,8 @@ class operator_panel_service extends base_websocket_system_service implements we
 	protected function request_parked_active(websocket_message $message): void {
 		$this->debug('parked_active snapshot requested');
 
-		$payload = $message->payload();
-		$domain_name = $payload['domain_name'] ?? '';
+		$visibility = $this->visibility_for_message($message);
+		$domain_name = $visibility->domain_name();
 		$parked = [];
 
 		if ($domain_name !== '') {
@@ -798,6 +852,11 @@ class operator_panel_service extends base_websocket_system_service implements we
 					$uuid = $row[1] ?? '';
 					$extension = trim((string)($row[2] ?? ''));
 					if ($uuid === '' || $extension === '') continue;
+					if (!$visibility->allows_channel_uuid((string) $uuid, function ($id, $variable) {
+						return $this->channel_getvar($id, $variable);
+					})) {
+						continue;
+					}
 
 					$caller_name = trim((string)event_socket::api('uuid_getvar ' . $uuid . ' caller_id_name'));
 					if ($caller_name === '_undef_') $caller_name = '';
@@ -859,8 +918,7 @@ class operator_panel_service extends base_websocket_system_service implements we
 	protected function request_conferences_active(websocket_message $message): void {
 		$this->debug('conferences_active snapshot requested');
 
-		$payload     = $message->payload();
-		$domain_name = $payload['domain_name'] ?? '';
+		$domain_name = self::sanitize_domain_name((string) $message->domain_name());
 
 		$json_str   = trim(event_socket::api('conference json_list'));
 		$conferences = json_decode($json_str, true);
@@ -909,8 +967,7 @@ class operator_panel_service extends base_websocket_system_service implements we
 	protected function request_agents_active(websocket_message $message): void {
 		$this->debug('agents_active snapshot requested');
 
-		$payload     = $message->payload();
-		$domain_name = $payload['domain_name'] ?? '';
+		$domain_name = (string) $message->domain_name();
 
 		// Sanitize domain name to help prevent injection in permission checks and ensure consistent filtering
 		$domain_name = self::sanitize_domain_name("$domain_name");
@@ -986,7 +1043,22 @@ class operator_panel_service extends base_websocket_system_service implements we
 			return;
 		}
 
-		$result = $this->execute_action($action, $payload);
+		$visibility = $this->visibility_for_message($message);
+		if (!$visibility->is_valid()) {
+			$this->send_action_response($message, false, 'Unable to verify Operator Panel scope');
+			return;
+		}
+
+		$payload['domain_name'] = $visibility->domain_name();
+		$payload['context'] = $visibility->domain_name();
+		$payload['user_uuid'] = $visibility->user_uuid();
+		$authorization_error = $this->authorize_action($action, $payload, $visibility);
+		if ($authorization_error !== '') {
+			$this->send_action_response($message, false, $authorization_error);
+			return;
+		}
+
+		$result = $this->execute_action($action, $payload, $visibility);
 		$status_message = isset($result['message']) ? (string)$result['message'] : '';
 		$success = (bool)($result['success'] ?? false);
 		$extra_payload = $result;
@@ -1091,14 +1163,97 @@ class operator_panel_service extends base_websocket_system_service implements we
 	}
 
 	/**
+	 * Apply extension/domain ownership checks after the command permission check.
+	 *
+	 * @return string Empty when authorized, otherwise a safe error message.
+	 */
+	private function authorize_action(string $action, array $payload, operator_panel_visibility $visibility): string {
+		$allows_channel = function ($uuid) use ($visibility): bool {
+			return $visibility->allows_channel_uuid((string) $uuid, function ($id, $variable) {
+				return $this->channel_getvar($id, $variable);
+			});
+		};
+
+		$conference_actions = ['mute', 'unmute', 'deaf', 'undeaf', 'energy', 'volume_in', 'volume_out'];
+		if (in_array($action, $conference_actions, true)) {
+			$conference_name = html_entity_decode(urldecode((string) ($payload['conference_name'] ?? '')));
+			if ($conference_name === '' || substr($conference_name, -strlen('@' . $visibility->domain_name())) !== '@' . $visibility->domain_name()) {
+				return 'Conference is outside the authenticated domain';
+			}
+			if (!empty($payload['uuid']) && !$allows_channel($payload['uuid'])) {
+				return 'Conference member is outside the authorized extension scope';
+			}
+			return '';
+		}
+
+		if (in_array($action, ['user_status', 'agent_status', 'registrations_state'], true)) {
+			return '';
+		}
+
+		if ($action === 'recording_state') {
+			$uuids = $payload['uuids'] ?? null;
+			if (!is_array($uuids)) return 'Invalid channel list';
+			foreach ($uuids as $uuid) {
+				if (!$allows_channel($uuid)) return 'Channel is outside the authorized extension scope';
+			}
+			return '';
+		}
+
+		if ($action === 'originate') {
+			if (!$visibility->allows_extension_number((string) ($payload['source'] ?? ''))
+				|| !$visibility->allows_extension_number((string) ($payload['destination'] ?? ''))) {
+				return 'Source or destination is outside the authorized extension scope';
+			}
+			return '';
+		}
+
+		if ($action === 'transfer_attended_complete' || $action === 'transfer_attended_cancel') {
+			if (!$allows_channel($payload['parked_uuid'] ?? '')) {
+				return 'Parked channel is outside the authorized extension scope';
+			}
+			if (!empty($payload['operator_uuid']) && !$allows_channel($payload['operator_uuid'])) {
+				return 'Operator channel is outside the authorized extension scope';
+			}
+			foreach (['destination', 'source_extension'] as $field) {
+				if (!empty($payload[$field]) && !$visibility->allows_extension_number((string) $payload[$field])) {
+					return 'Transfer extension is outside the authorized extension scope';
+				}
+			}
+			return '';
+		}
+
+		$channel_actions = ['hangup', 'hangup_caller', 'transfer', 'transfer_attended', 'eavesdrop', 'whisper', 'barge', 'record', 'intercept', 'kick'];
+		if (in_array($action, $channel_actions, true) && !$allows_channel($payload['uuid'] ?? '')) {
+			return 'Channel is outside the authorized extension scope';
+		}
+		if ($action === 'transfer' && !empty($payload['bleg'])) {
+			$peer_uuid = $this->get_peer_leg_uuid((string) ($payload['uuid'] ?? ''));
+			if ($peer_uuid === '' || !$allows_channel($peer_uuid)) {
+				return 'Peer channel is outside the authorized extension scope';
+			}
+		}
+
+		$destination_actions = ['transfer', 'transfer_attended', 'eavesdrop', 'whisper', 'barge', 'intercept'];
+		if (in_array($action, $destination_actions, true)) {
+			$destination = (string) ($payload['destination_extension'] ?? ($payload['destination'] ?? ''));
+			if (!$visibility->allows_extension_number($destination)) {
+				return 'Destination is outside the authorized extension scope';
+			}
+		}
+
+		return '';
+	}
+
+	/**
 	 * Execute a validated action.
 	 *
 	 * @param string $action  Action name (e.g. 'hangup', 'transfer', 'eavesdrop', etc.)
 	 * @param array  $payload Full request payload from the client.
+	 * @param operator_panel_visibility $visibility Authenticated extension scope.
 	 *
 	 * @return array  ['success' => bool, 'message' => string]
 	 */
-	private function execute_action(string $action, array $payload): array {
+	private function execute_action(string $action, array $payload, operator_panel_visibility $visibility): array {
 		$uuid = $payload['uuid'] ?? '';
 		$destination = $payload['destination'] ?? '';
 		$domain_name = $payload['domain_name'] ?? '';
@@ -1129,6 +1284,11 @@ class operator_panel_service extends base_websocket_system_service implements we
 						$a_leg = trim((string)event_socket::api("uuid_getvar $uuid signal_bond"));
 					}
 					if (!empty($a_leg) && stripos($a_leg, '-ERR') === false && $a_leg !== '_undef_') {
+						if (!$visibility->allows_channel_uuid($a_leg, function ($id, $variable) {
+							return $this->channel_getvar($id, $variable);
+						})) {
+							return ['success' => false, 'message' => 'Caller leg is outside the authorized extension scope'];
+						}
 						event_socket::api("uuid_kill $a_leg");
 						$this->info("Hangup caller: killed A-leg $a_leg (B-leg was $uuid)");
 						return ['success' => true, 'message' => 'Caller terminated'];
@@ -1178,6 +1338,11 @@ class operator_panel_service extends base_websocket_system_service implements we
 					}
 
 					if (!empty($dest_uuid) && stripos($dest_uuid, '-ERR') === false && $dest_uuid !== '_undef_') {
+						if (!$visibility->allows_channel_uuid($dest_uuid, function ($id, $variable) {
+							return $this->channel_getvar($id, $variable);
+						})) {
+							return ['success' => false, 'message' => 'Destination leg is outside the authorized extension scope'];
+						}
 						// Destination answered — bridge parked caller to destination
 						event_socket::api("uuid_bridge $parked_uuid $dest_uuid");
 						// Disconnect operator cleanly
@@ -1349,7 +1514,7 @@ class operator_panel_service extends base_websocket_system_service implements we
 									$reg_domain = preg_replace('/:\d+$/', '', trim((string) $parsed_domain));
 								}
 							}
-							if ($ext_num === '' || $reg_domain !== $normalized_domain_name) continue;
+							if ($ext_num === '' || $reg_domain !== $normalized_domain_name || !$visibility->allows_extension_number($ext_num)) continue;
 							$states[$ext_num] = ($states[$ext_num] ?? 0) + 1;
 						}
 					}
@@ -1438,6 +1603,11 @@ class operator_panel_service extends base_websocket_system_service implements we
 						$a_leg = trim((string)event_socket::api("uuid_getvar $uuid signal_bond"));
 					}
 					if (!empty($a_leg) && stripos($a_leg, '-ERR') === false && $a_leg !== '_undef_') {
+						if (!$visibility->allows_channel_uuid($a_leg, function ($id, $variable) {
+							return $this->channel_getvar($id, $variable);
+						})) {
+							return ['success' => false, 'message' => 'Caller leg is outside the authorized extension scope'];
+						}
 						// Transfer the A-leg to the interceptor's extension
 						$reply = trim((string)event_socket::api("uuid_transfer $a_leg $dest_ext XML $context"));
 						$this->info("Intercept via A-leg transfer: a_leg=$a_leg dest=$dest_ext@$domain_name");
@@ -1519,8 +1689,8 @@ class operator_panel_service extends base_websocket_system_service implements we
 					}
 					$database = database::new(['config' => parent::$config]);
 					$database->execute(
-						"UPDATE v_users SET user_status = :status WHERE user_uuid = :user_uuid",
-						[':status' => $status, ':user_uuid' => $user_uuid]
+						"UPDATE v_users SET user_status = :status WHERE user_uuid = :user_uuid AND domain_uuid = :domain_uuid",
+						[':status' => $status, ':user_uuid' => $user_uuid, ':domain_uuid' => $visibility->domain_uuid()]
 					);
 					return ['success' => true, 'message' => 'Status updated'];
 
@@ -1535,12 +1705,20 @@ class operator_panel_service extends base_websocket_system_service implements we
 					if (!preg_match('/^[a-zA-Z0-9@._\-]+$/', $agent_name)) {
 						return ['success' => false, 'message' => 'Invalid agent name'];
 					}
+					$database = database::new(['config' => parent::$config]);
+					$agent_exists = $database->select(
+						"SELECT count(*) FROM v_call_center_agents WHERE domain_uuid = :domain_uuid AND agent_name = :agent_name",
+						[':domain_uuid' => $visibility->domain_uuid(), ':agent_name' => $agent_name],
+						'column'
+					);
+					if ((int) $agent_exists < 1) {
+						return ['success' => false, 'message' => 'Agent is outside the authenticated domain'];
+					}
 					event_socket::api("callcenter_config agent set status $agent_name '$status'");
 					// Also update the database record for persistence
-					$database = database::new(['config' => parent::$config]);
 					$database->execute(
-						"UPDATE v_call_center_agents SET agent_status = :status WHERE agent_name = :agent_name",
-						[':status' => $status, ':agent_name' => $agent_name]
+						"UPDATE v_call_center_agents SET agent_status = :status WHERE domain_uuid = :domain_uuid AND agent_name = :agent_name",
+						[':status' => $status, ':domain_uuid' => $visibility->domain_uuid(), ':agent_name' => $agent_name]
 					);
 					return ['success' => true, 'message' => 'Agent status updated'];
 
@@ -2065,11 +2243,12 @@ class operator_panel_service extends base_websocket_system_service implements we
 			->status_code(200)
 			->request_id('')
 			->resource_id('')
-			->payload([
+			->payload(self::scoped_event_payload([
+				'caller_context' => $domain_name,
 				'extension'   => $ext_num,
 				'domain_name' => $domain_name,
 				'registered'  => $registered,
-			])
+			]))
 		;
 		$this->debug('Registration trace [broadcast]: ' . json_encode([
 			'extension' => $ext_num,
@@ -2096,7 +2275,7 @@ class operator_panel_service extends base_websocket_system_service implements we
 		$message
 			->service_name(self::get_service_name())
 			->topic($action)
-			->payload($event_message->to_array())
+			->payload(self::scoped_event_payload($event_message->to_array()))
 		;
 		websocket_client::send($this->ws_client->socket(), $message);
 	}

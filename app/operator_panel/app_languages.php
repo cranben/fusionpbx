@@ -1835,3 +1835,16 @@ $text['message-permission_denied']['tr-tr'] = "İzin reddedildi";
 $text['message-permission_denied']['zh-cn'] = "权限被拒绝";
 $text['message-permission_denied']['ja-jp'] = "権限が拒否されました";
 $text['message-permission_denied']['ko-kr'] = "권한이 거부되었습니다";
+
+$text['title-operator_panel_group_access']['en-us'] = "Operator Panel Call Group Access";
+$text['title-operator_panel_group_access']['en-gb'] = "Operator Panel Call Group Access";
+$text['label-operator_panel_group']['en-us'] = "FusionPBX Group";
+$text['label-operator_panel_group']['en-gb'] = "FusionPBX Group";
+$text['label-operator_panel_call_groups']['en-us'] = "Allowed Call Groups";
+$text['label-operator_panel_call_groups']['en-gb'] = "Allowed Call Groups";
+$text['button-operator_panel_group_access']['en-us'] = "Call Group Access";
+$text['button-operator_panel_group_access']['en-gb'] = "Call Group Access";
+$text['message-operator_panel_group_required']['en-us'] = "Select a FusionPBX group.";
+$text['message-operator_panel_group_access_saved']['en-us'] = "Call Group access saved.";
+$text['message-operator_panel_group_access_failed']['en-us'] = "Unable to save Call Group access.";
+$text['message-operator_panel_no_call_groups']['en-us'] = "No Call Groups were found on enabled extensions.";
