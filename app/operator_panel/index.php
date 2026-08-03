@@ -269,10 +269,6 @@
 			'Logged Out'           => '#6c757d',
 		];
 		echo "	<div class='actions' style='display:flex; align-items:center; gap:0;'>\n";
-		if ($perm['operator_panel_group_access']) {
-			echo "\t\t<a class='btn btn-default' href='call_group_access.php' style='margin-right:12px;'>"
-				. escape($text['button-operator_panel_group_access'] ?? 'Call Group Access') . "</a>\n";
-		}
 		echo "		<div id='user_status_buttons' style='display:inline-flex; gap:4px; margin-right:12px;'>\n";
 		foreach ($user_statuses as $s) {
 			$color = $status_btn_colors[$s] ?? '#6c757d';
@@ -291,7 +287,8 @@
 ?>
 
 <!-- Bootstrap tabs: Extensions | Calls | Conferences | Agents -->
-<ul class="nav nav-tabs" id="lop_tabs" role="tablist" style="margin-bottom:16px;">
+<div class="d-flex flex-wrap align-items-start gap-2" style="margin-bottom:16px;">
+<ul class="nav nav-tabs" id="lop_tabs" role="tablist" style="margin-bottom:0; flex:1 1 600px;">
 <?php if ($perm['operator_panel_extensions']): ?>
 	<li class="nav-item" role="presentation">
 		<button class="nav-link active" id="tab-extensions" data-bs-toggle="tab" data-bs-target="#panel-extensions"
@@ -338,6 +335,14 @@
 	</li>
 <?php endif; ?>
 </ul>
+<?php if ($perm['operator_panel_group_access']): ?>
+	<div class="ms-auto d-flex align-items-center" style="flex:0 0 auto;">
+		<a class="btn btn-primary" href="call_group_access.php" style="font-size:11px; font-weight:600; line-height:1.2; padding:6px 10px; text-transform:uppercase; white-space:nowrap;">
+			<?= htmlspecialchars($text['button-operator_panel_group_access'] ?? 'Manage Team Visibility') ?>
+		</a>
+	</div>
+<?php endif; ?>
+</div>
 
 <div class="tab-content" id="lop_tab_content">
 
