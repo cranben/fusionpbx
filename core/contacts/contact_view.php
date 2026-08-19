@@ -338,18 +338,28 @@
 		echo modal::create(['id'=>'modal-delete','type'=>'delete','actions'=>button::create(['type'=>'submit','label'=>$text['button-continue'],'icon'=>'check','id'=>'btn_delete','style'=>'float: right; margin-left: 15px;','collapse'=>'never','name'=>'action','value'=>'delete','onclick'=>"modal_close();"])]);
 	}
 
+	echo "<div class='contact-manager contact-manager-identity'>\n";
 	if ($contact_title || $contact_organization) {
 		echo ($contact_title ? '<i>'.$contact_title.'</i>' : null).($contact_title && $contact_organization ? ', ' : null).($contact_organization ? '<strong>'.$contact_organization.'</strong>' : null)."\n";
 	}
 	else {
 		echo $contact_note."\n";
 	}
-	echo "<br /><br />\n";
+	echo "</div>\n";
 
-	echo "<div class='grid' style='grid-gap: 15px; grid-template-columns: repeat(auto-fill, minmax(375px, 1fr));'>\n";
+	echo "<style>\n";
+	echo ".contact-manager { max-width: 1040px; margin: 0 auto; }\n";
+	echo ".contact-manager-identity { margin-bottom: 20px; }\n";
+	echo ".contact-manager .contact-section { padding: 15px; }\n";
+	echo ".contact-manager .contact-section-heading { margin: 0 0 12px; }\n";
+	echo ".contact-manager .contact-details { grid-template-columns: 32px minmax(0, 1fr); }\n";
+	echo "@media screen and (max-width: 600px) { .contact-manager { width: 100%; } .contact-manager .contact-section { padding: 12px; } .contact-manager .grid { grid-template-columns: 1fr !important; } .contact-manager .contact-details-label { padding-bottom: 0; } }\n";
+	echo "</style>\n";
+	echo "<div class='grid contact-manager' style='grid-gap: 15px; grid-template-columns: 1fr;'>\n";
 
 //general info
-	echo "	<div class='box contact-details'>\n";
+	echo "<h3 class='contact-section-heading'>".$text['label-contact_details']."</h3>\n";
+	echo "	<div class='box contact-details contact-section'>\n";
 	echo "		<div class='grid contact-details'>\n";
 	echo "			<div class='box'><b class='fas fa-user fa-fw fa-lg'></b></div>\n";
 	echo "			<div class='box'>\n";
@@ -452,113 +462,149 @@
 
 //numbers
 	if (permission_exists('contact_phone_view')) {
-		echo "	<div class='box contact-details'>\n";
-		echo "		<div class='grid contact-details'>\n";
-		echo "			<div class='box' title=\"".$text['label-phone_numbers']."\"><b class='fas fa-hashtag fa-fw fa-lg'></b></div>\n";
-		echo "			<div class='box'>\n";
+		ob_start();
 		require 'contact_phones_view.php';
-		echo "			</div>\n";
-		echo "		</div>\n";
-		echo "	</div>\n";
+		$contact_phone_content = ob_get_clean();
+		if (!empty(trim($contact_phone_content))) {
+			echo "<div class='box contact-details contact-section'>\n";
+			echo "	<h3 class='contact-section-heading'>".$text['label-phone_numbers']."</h3>\n";
+			echo "	<div class='grid contact-details'>\n";
+			echo "		<div class='box' title=\"".$text['label-phone_numbers']."\"><b class='fas fa-hashtag fa-fw fa-lg'></b></div>\n";
+			echo "		<div class='box'>".$contact_phone_content."</div>\n";
+			echo "	</div>\n";
+			echo "</div>\n";
+		}
 	}
 
 //emails
 	if (permission_exists('contact_email_view')) {
-		echo "	<div class='box contact-details'>\n";
-		echo "		<div class='grid contact-details'>\n";
-		echo "			<div class='box' title=\"".$text['label-emails']."\"><b class='fas fa-envelope fa-fw fa-lg'></b></div>\n";
-		echo "			<div class='box'>\n";
+		ob_start();
 		require 'contact_emails_view.php';
-		echo "			</div>\n";
-		echo "		</div>\n";
-		echo "	</div>\n";
+		$contact_email_content = ob_get_clean();
+		if (!empty(trim($contact_email_content))) {
+			echo "<div class='box contact-details contact-section'>\n";
+			echo "	<h3 class='contact-section-heading'>".$text['label-emails']."</h3>\n";
+			echo "	<div class='grid contact-details'>\n";
+			echo "		<div class='box' title=\"".$text['label-emails']."\"><b class='fas fa-envelope fa-fw fa-lg'></b></div>\n";
+			echo "		<div class='box'>".$contact_email_content."</div>\n";
+			echo "	</div>\n";
+			echo "</div>\n";
+		}
 	}
 
 //addresses
 	if (permission_exists('contact_address_view')) {
-		echo "	<div class='box contact-details'>\n";
-		echo "		<div class='grid contact-details'>\n";
-		echo "			<div class='box' title=\"".$text['label-addresses']."\"><b class='fas fa-map-marker-alt fa-fw fa-lg'></b></div>\n";
-		echo "			<div class='box'>\n";
+		ob_start();
 		require 'contact_addresses_view.php';
-		echo "			</div>\n";
-		echo "		</div>\n";
-		echo "	</div>\n";
+		$contact_address_content = ob_get_clean();
+		if (!empty(trim($contact_address_content))) {
+			echo "<div class='box contact-details contact-section'>\n";
+			echo "	<h3 class='contact-section-heading'>".$text['label-addresses']."</h3>\n";
+			echo "	<div class='grid contact-details'>\n";
+			echo "		<div class='box' title=\"".$text['label-addresses']."\"><b class='fas fa-map-marker-alt fa-fw fa-lg'></b></div>\n";
+			echo "		<div class='box'>".$contact_address_content."</div>\n";
+			echo "	</div>\n";
+			echo "</div>\n";
+		}
 	}
 
 //urls
 	if (permission_exists('contact_url_view')) {
-		echo "	<div class='box contact-details'>\n";
-		echo "		<div class='grid contact-details'>\n";
-		echo "			<div class='box' title=\"".$text['label-urls']."\"><b class='fas fa-link fa-fw fa-lg'></b></div>\n";
-		echo "			<div class='box'>\n";
+		ob_start();
 		require "contact_urls_view.php";
-		echo "			</div>\n";
-		echo "		</div>\n";
-		echo "	</div>\n";
+		$contact_url_content = ob_get_clean();
+		if (!empty(trim($contact_url_content))) {
+			echo "<div class='box contact-details contact-section'>\n";
+			echo "	<h3 class='contact-section-heading'>".$text['label-urls']."</h3>\n";
+			echo "	<div class='grid contact-details'>\n";
+			echo "		<div class='box' title=\"".$text['label-urls']."\"><b class='fas fa-link fa-fw fa-lg'></b></div>\n";
+			echo "		<div class='box'>".$contact_url_content."</div>\n";
+			echo "	</div>\n";
+			echo "</div>\n";
+		}
 	}
 
 //relations
 	if (permission_exists('contact_relation_view')) {
-		echo "	<div class='box contact-details'>\n";
-		echo "		<div class='grid contact-details'>\n";
-		echo "			<div class='box' title=\"".$text['header-contact_relations']."\"><b class='fas fa-diagram-project fa-fw fa-lg'></b></div>\n";
-		echo "			<div class='box'>\n";
+		ob_start();
 		require "contact_relations_view.php";
-		echo "			</div>\n";
-		echo "		</div>\n";
-		echo "	</div>\n";
+		$contact_relation_content = ob_get_clean();
+		if (!empty(trim($contact_relation_content))) {
+			echo "<div class='box contact-details contact-section'>\n";
+			echo "	<h3 class='contact-section-heading'>".$text['header-contact_relations']."</h3>\n";
+			echo "	<div class='grid contact-details'>\n";
+			echo "		<div class='box' title=\"".$text['header-contact_relations']."\"><b class='fas fa-diagram-project fa-fw fa-lg'></b></div>\n";
+			echo "		<div class='box'>".$contact_relation_content."</div>\n";
+			echo "	</div>\n";
+			echo "</div>\n";
+		}
 	}
 
 //attachments
 	if (permission_exists('contact_attachment_view')) {
-		echo "	<div class='box contact-details'>\n";
-		echo "		<div class='grid contact-details'>\n";
-		echo "			<div class='box' title=\"".$text['label-attachments']."\"><b class='fas fa-paperclip fa-fw fa-lg'></b></div>\n";
-		echo "			<div class='box'>\n";
+		ob_start();
 		require "contact_attachments_view.php";
-		echo "			</div>\n";
-		echo "		</div>\n";
-		echo "	</div>\n";
+		$contact_attachment_content = ob_get_clean();
+		if (!empty(trim($contact_attachment_content))) {
+			echo "<div class='box contact-details contact-section'>\n";
+			echo "	<h3 class='contact-section-heading'>".$text['label-attachments']."</h3>\n";
+			echo "	<div class='grid contact-details'>\n";
+			echo "		<div class='box' title=\"".$text['label-attachments']."\"><b class='fas fa-paperclip fa-fw fa-lg'></b></div>\n";
+			echo "		<div class='box'>".$contact_attachment_content."</div>\n";
+			echo "	</div>\n";
+			echo "</div>\n";
+		}
 	}
 
 //times
 	if (permission_exists('contact_time_view')) {
-		echo "	<div class='box contact-details'>\n";
-		echo "		<div class='grid contact-details'>\n";
-		echo "			<div class='box' title=\"".$text['header_contact_times']."\"><b class='fas fa-clock fa-fw fa-lg'></b></div>\n";
-		echo "			<div class='box'>\n";
+		ob_start();
 		require "contact_times_view.php";
-		echo "			</div>\n";
-		echo "		</div>\n";
-		echo "	</div>\n";
+		$contact_time_content = ob_get_clean();
+		if (!empty(trim($contact_time_content))) {
+			echo "<div class='box contact-details contact-section'>\n";
+			echo "	<h3 class='contact-section-heading'>".$text['header_contact_times']."</h3>\n";
+			echo "	<div class='grid contact-details'>\n";
+			echo "		<div class='box' title=\"".$text['header_contact_times']."\"><b class='fas fa-clock fa-fw fa-lg'></b></div>\n";
+			echo "		<div class='box'>".$contact_time_content."</div>\n";
+			echo "	</div>\n";
+			echo "</div>\n";
+		}
 	}
 
 //extensions
 	if (permission_exists('contact_extension_view')) {
-		echo "	<div class='box contact-details'>\n";
-		echo "		<div class='grid contact-details'>\n";
-		echo "			<div class='box' title=\"".$text['label-contact_extensions']."\"><b class='fas fa-fax fa-fw fa-lg'></b></div>\n";
-		echo "			<div class='box'>\n";
+		ob_start();
 		require "contact_extensions_view.php";
-		echo "			</div>\n";
-		echo "		</div>\n";
-		echo "	</div>\n";
+		$contact_extension_content = ob_get_clean();
+		if (!empty(trim($contact_extension_content))) {
+			echo "<div class='box contact-details contact-section'>\n";
+			echo "	<h3 class='contact-section-heading'>".$text['label-contact_extensions']."</h3>\n";
+			echo "	<div class='grid contact-details'>\n";
+			echo "		<div class='box' title=\"".$text['label-contact_extensions']."\"><b class='fas fa-fax fa-fw fa-lg'></b></div>\n";
+			echo "		<div class='box'>".$contact_extension_content."</div>\n";
+			echo "	</div>\n";
+			echo "</div>\n";
+		}
 	}
 
 	echo "</div>\n";
-	echo "<div class='grid' style='margin-top: 15px; grid-template-columns: auto;'>\n";
+	echo "<div class='grid contact-manager' style='margin-top: 15px; grid-template-columns: 1fr;'>\n";
 
 //notes
 	if (permission_exists('contact_note_view')) {
-		echo "	<div class='box contact-details'>\n";
-		echo "		<div class='grid contact-details'>\n";
-		echo "			<div class='box' title=\"".$text['label-contact_notes']."\"><b class='fas fa-sticky-note fa-fw fa-lg'></b></div>\n";
-		echo "			<div class='box'>\n";
+		ob_start();
 		require "contact_notes_view.php";
-		echo "			</div>\n";
-		echo "		</div>\n";
-		echo "	</div>\n";
+		$contact_note_content = ob_get_clean();
+		if (!empty(trim($contact_note_content))) {
+			echo "<div class='box contact-details contact-section'>\n";
+			echo "	<h3 class='contact-section-heading'>".$text['label-contact_notes']."</h3>\n";
+			echo "	<div class='grid contact-details'>\n";
+			echo "		<div class='box' title=\"".$text['label-contact_notes']."\"><b class='fas fa-sticky-note fa-fw fa-lg'></b></div>\n";
+			echo "		<div class='box'>".$contact_note_content."</div>\n";
+			echo "	</div>\n";
+			echo "</div>\n";
+		}
 	}
 
 	echo "</div>\n";

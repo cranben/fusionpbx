@@ -1367,11 +1367,48 @@ div.card {
 		display: none;
 		}
 	}
+
+	.contact-manager {
+		max-width: 1040px;
+		margin-left: auto;
+		margin-right: auto;
+		}
+
+	.contact-manager.form_grid {
+		width: 100%;
+		}
+
+	.contact-manager > .form_set {
+		width: 100% !important;
+		}
+
+	.contact-section-heading {
+		margin-bottom: 12px;
+		}
+
+	.contact-row {
+		margin-bottom: 10px;
+		}
+
+	.contact-row-summary {
+		cursor: pointer;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		}
+
+	.contact-row-summary-value {
+		flex: 1;
+		}
+
+	.contact-row-details {
+		padding: 15px 0 0;
+		}
 </style>
 
 <?php
 
-echo "<div class='form_grid'>\n";
+echo "<div class='form_grid contact-manager'>\n";
 
 echo "	<div class='form_set card'>\n";
 echo "		<div class='heading'>\n";
@@ -1716,6 +1753,7 @@ if ($settings->get('contact', 'permissions', false)) {
 }
 
 if (permission_exists('contact_phone_view')) {
+	echo "<div class='contact-section-heading'><b>".$text['label-phone_numbers']."</b></div>\n";
 
 	echo "<script type=\"text/javascript\">\n";
 	echo "function send_cmd(url) {\n";
@@ -1733,6 +1771,16 @@ if (permission_exists('contact_phone_view')) {
 
 	$x = 0;
 	foreach($contact_phones as $row) {
+		$phone_open = empty($row['phone_number']) ? ' open' : '';
+		echo "<details class='contact-row'".$phone_open.">\n";
+		echo "<summary class='contact-row-summary'>\n";
+		echo "<span>".escape($row['phone_label'])."</span>\n";
+		echo "<span class='contact-row-summary-value'>".escape($row['phone_number'])."</span>\n";
+		if ($row['phone_primary'] === true) {
+			echo "<i class='fa-solid fa-star fa-sm' title=\"".$text['label-primary']."\"></i>\n";
+		}
+		echo "</summary>\n";
+		echo "<div class='contact-row-details'>\n";
 		echo "	<div class='form_set card'>\n";
 		echo "		<div class='heading'>\n";
 		echo "			<b style='float: left;'>".$text['label-phone_numbers']."</b>\n";
@@ -1929,8 +1977,10 @@ if (permission_exists('contact_phone_view')) {
 		//	echo "			</span>\n";
 		//	echo "		</div>\n";
 		//}
+		echo "</div>\n";
+		echo "</div>\n";
+		echo "</details>\n";
 
-		echo "	</div>\n";
 		$x++;
 	}
 }
@@ -2183,8 +2233,19 @@ if (permission_exists('contact_address_view')) {
 }
 
 if (permission_exists('contact_email_view')) {
+	echo "<div class='contact-section-heading'><b>".$text['label-emails']."</b></div>\n";
 	$x = 0;
 	foreach($contact_emails as $row) {
+		$email_open = empty($row['email_address']) ? ' open' : '';
+		echo "<details class='contact-row'".$email_open.">\n";
+		echo "<summary class='contact-row-summary'>\n";
+		echo "<span>".escape($row['email_label'])."</span>\n";
+		echo "<span class='contact-row-summary-value'>".escape($row['email_address'])."</span>\n";
+		if ($row['email_primary'] === true) {
+			echo "<i class='fa-solid fa-star fa-sm' title=\"".$text['label-primary']."\"></i>\n";
+		}
+		echo "</summary>\n";
+		echo "<div class='contact-row-details'>\n";
 		echo "	<div class='form_set card'>\n";
 		echo "		<div class='heading'>\n";
 		echo "			<b style='float: left;'>".$text['label-emails']."</b>\n";
@@ -2256,6 +2317,10 @@ if (permission_exists('contact_email_view')) {
 		echo "		<div class='field empty_row' style='grid-row: 6 / span 99;'>\n";
 		echo "		</div>\n";
 
+		echo "</div>\n";
+		echo "</div>\n";
+		echo "</details>\n";
+
 		//if (!empty($contact_emails) && @sizeof($contact_emails) > 1 && permission_exists('contact_email_delete')) {
 		//	if (is_uuid($row['contact_email_uuid'])) {
 		//		echo "		<div class='label'>\n";
@@ -2266,7 +2331,6 @@ if (permission_exists('contact_email_view')) {
 		//		echo "		</div>\n";
 		//	}
 		//}
-		echo "	</div>\n";
 		$x++;
 	}
 }
