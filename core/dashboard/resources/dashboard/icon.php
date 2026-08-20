@@ -15,15 +15,24 @@
 	$widget_label = $text['title-'.$widget_key] ?? $widget_name;
 
 //prepare variables
-	$widget_target = ($widget_target == 'new') ? '_blank' : '_self';
+	if ($widget_target == 'new') {
+		$widget_target = '_blank';
+	}
+	elseif (empty($widget_target) || $widget_target == 'self') {
+		$widget_target = '_self';
+	}
 	$window_parameters = '';
 	if (!empty($widget_width) && !empty($widget_height)) {
 		$window_parameters .= "width=".$widget_width.",height=".$widget_height;
 	}
 
 //dashboard icon
+	$widget_action = "window.open('".$widget_url."', '".$widget_target."', '".$window_parameters."'); return false;";
+	if ($widget_target != '_blank' && $widget_target != '_self') {
+		$widget_action = "var widget_window = window.open('".$widget_url."', '".$widget_target."', '".$window_parameters."'); if (widget_window) { widget_window.focus(); } return false;";
+	}
 	echo "<div class='hud_box'>\n";
-	echo "	<div class='hud_content' onclick=\"".(empty($widget_details_state) || $widget_details_state == "disabled" ? "window.open('".$widget_url."', '".$widget_target."', '".$window_parameters."'); return false;" : "$('#hud_icon_details').slideToggle('fast');")."\">\n";
+	echo "	<div class='hud_content' onclick=\"".(empty($widget_details_state) || $widget_details_state == "disabled" ? $widget_action : "$('#hud_icon_details').slideToggle('fast');")."\">\n";
 	echo "		<span class='hud_title'>".escape($widget_label)."</span>\n";
 	echo "		<span class='hud_stat'><i class=\"fas ".$widget_icon."\"></i></span>\n";
 	echo "	</div>\n";
