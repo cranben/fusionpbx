@@ -318,6 +318,9 @@ if ($domains_processed == 1) {
 	//simplify the dashboard path
 	$queries[] = "update v_dashboard_widgets set widget_path =  regexp_replace(widget_path, 'app/|core/|resources/dashboard/|\.php', '', 'g') where widget_path like '%.php';";
 
+	//update the existing phone widget target
+	$queries[] = "update v_dashboard_widgets set widget_target = 'fusionpbx_phone' where dashboard_widget_uuid = '2f0ef341-724e-4578-84bb-803e0fc0b14c' and widget_target = 'new';";
+
 	//execute array of queries
 	foreach ($queries as $sql) {
 		$database->execute($sql);
